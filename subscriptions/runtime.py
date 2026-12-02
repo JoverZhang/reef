@@ -34,7 +34,8 @@ def main() -> None:
             r"(?:upstream URL #\d+(?: \(proxy-provider #\d+\))?|Rule resource (?:qx|clash-geo)/[a-z0-9_-]+) "
             r"(?:fetch failed|must be valid YAML|must contain a proxies list|returned an empty proxies list|"
             r"contains no rules|contains an unsupported rule|must be UTF-8 text|"
-            r"must contain a nonempty YAML rule payload)", message,
+            r"must contain a nonempty YAML rule payload)"
+            r"|Relay exit #\d+ via pool #\d+ has no endpoints after exclusions", message,
         ):
             message = "Subscription compilation failed; check node and policy configuration."
         print(json.dumps({"error": message}))

@@ -110,6 +110,39 @@ class WebSnapshotTests(unittest.TestCase):
                         self.assertFalse(any(choice.startswith("RELAY |") and choice.endswith("| pool-b")
                                              for choice in preview["choices"]))
 
+    def test_relay_exclusion_matches_one_original_endpoint_name(self):
+        config = copy.deepcopy(CONFIG)
+        exit_provider = config["proxy-providers"]["Endpoint B"]
+        exit_provider["override"] = {"additional-prefix": "Origin "}
+        exit_provider["payload"].append({**exit_provider["payload"][1], "name": "Backup"})
+        config["pools"][1]["relay-exclude-endpoints"] = {"Endpoint B": ["Hysteria2"]}
+        snapshot = self.build(config)
+        for profile in ("clash", "clash-geo"):
+            with self.subTest(profile=profile):
+                response = self.request({"type": profile, "include1": "Alpha"}, download=True, snapshot=snapshot)
+                self.assertEqual(response["status"], 200)
+                document = yaml.safe_load(response["body"])
+                groups = {group["name"]: group["proxies"] for group in document["proxy-groups"]}
+                nodes = {node["name"]: node for node in document["proxies"]}
+                relay = "RELAY | Endpoint B | pool-a"
+                self.assertIn(relay, groups["PROXY"])
+                self.assertEqual(groups[relay], [f"{relay} | Origin HTTP", f"{relay} | Origin Backup"])
+                self.assertEqual(nodes[f"{relay} | Origin Backup"]["type"], "hysteria2")
+                self.assertEqual(nodes[f"{relay} | Origin Backup"]["dialer-proxy"], "POOL | pool-a")
+                self.assertNotIn(f"{relay} | Origin Hysteria2", nodes)
+                self.assertIn("DIRECT | Endpoint B | Origin Hysteria2", nodes)
+                self.assertIn("RELAY | Endpoint B | pool-b | Origin Hysteria2", nodes)
+        self.assertEqual(self.request({"type": "qx"}, download=True, snapshot=snapshot)["status"], 200)
+
+    def test_qx_reports_conflict_with_a_shared_exit_candidate(self):
+        config = copy.deepcopy(CONFIG)
+        config["pools"][1]["relay-exclude-endpoints"] = {"Endpoint B": ["HTTP"]}
+        snapshot = self.build(config)
+        self.assertEqual(self.request(download=True, snapshot=snapshot)["status"], 200)
+        self.assertEqual(self.request({"type": "qx"}, download=True, snapshot=snapshot)["status"], 422)
+        message = "A relay endpoint exclusion conflicts with QX's shared exit candidates."
+        self.assertIn(message, self.request({"type": "qx"}, snapshot=snapshot)["preview"]["errors"])
+
     def test_pool_roles_validate_and_default_to_exit_only(self):
         for pool in ({"name": "pool-a"}, {"name": "pool-a", "relay": False}):
             parsed = core.parse_config({**CONFIG, "pools": {**CONFIG["pools"], 1: pool}})
@@ -121,6 +154,24 @@ class WebSnapshotTests(unittest.TestCase):
                 core.parse_config({**CONFIG, "pools": {1: pool}})
         with self.assertRaises(ValueError):
             core.parse_config({**CONFIG, "relay-pools": ["pool-a"]})
+
+    def test_relay_exclusion_validation_and_empty_paths(self):
+        config = copy.deepcopy(CONFIG)
+        pool = config["pools"][1]
+        for value in (None, [], {"private-exit": ["Hysteria2"]}, {"Endpoint B": "Hysteria2"},
+                      {"Endpoint B": []}, {"Endpoint B": ["hysteria2"]}):
+            with self.subTest(exclusions=value), self.assertRaisesRegex(ValueError, "relay-exclude-endpoints"):
+                pool["relay-exclude-endpoints"] = value
+                core.parse_config(config)
+        pool["relay"] = False
+        pool["relay-exclude-endpoints"] = {"Endpoint B": ["Hysteria2"]}
+        with self.assertRaisesRegex(ValueError, "relay-enabled pool"):
+            core.parse_config(config)
+        pool["relay"] = True
+        pool["relay-exclude-endpoints"]["Endpoint B"].append("HTTP")
+        with self.assertRaisesRegex(ValueError, "Relay exit #2 via pool #1 has no endpoints after exclusions"):
+            self.build(config)
+        self.assertEqual((self.root / "web/generated/snapshot.ts").read_text(), self.generated)
 
     def test_authentication_precedes_parameter_validation(self):
         for query in ([], {"password": "wrong", "include999": "Alpha"},

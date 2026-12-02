@@ -475,8 +475,9 @@ This first version accepts:
   defaults remain.
 - `exits`: an optional nonempty ordered list of inline provider names.
 - `pools`: a nonempty mapping from stable positive numeric IDs to objects with
-  required `name` (a provider name) and optional boolean `relay` (default `false`),
-  configured together with `exits`. Unknown pool fields are rejected.
+  required `name` (a provider name), optional boolean `relay` (default `false`),
+  and optional `relay-exclude-endpoints`, configured together with `exits`.
+  Unknown pool fields are rejected.
   IDs may be quoted or unquoted in YAML; they
   cannot have leading zeros or be reused. Provider names cannot repeat. Reordering
   this mapping does not change which collection an `includeN` parameter filters.
@@ -603,17 +604,28 @@ web:
   password: "replace-with-an-independent-random-access-key"
 exits: [Endpoint A, Endpoint B]
 pools:
-  1: {name: pool-a, relay: true}
+  1:
+    name: pool-a
+    relay: true
+    relay-exclude-endpoints:
+      Endpoint B: [Hysteria2]
   2: {name: pool-b}
 ```
 
-There is no per-exit `relay` mapping or separate display alias. Every exit uses
-every relay-enabled pool, in configuration order. All providers must exist. An exit
-cannot also be a pool and must not already set `dialer-proxy` in its payload or
-override. Pools can be inline or HTTP providers. Rename a provider key and its
-reference together; generated names follow automatically.
+Every exit uses every relay-enabled pool, in configuration order. All providers
+must exist. An exit cannot also be a pool and must not already set `dialer-proxy`
+in its payload or override. Pools can be inline or HTTP providers. Rename a
+provider key and its reference together; generated names follow automatically.
 
-For each exit, Reef makes one copy of its filtered endpoints for each relay-enabled
+With `relay: true`, `relay-exclude-endpoints` maps an exit provider name to a
+nonempty list of original endpoint names from its `payload`. Names match exactly,
+including case, before provider name prefixes or suffixes. Unknown exit or endpoint
+names fail configuration validation. Reef applies the exclusions after provider
+filters to the corresponding relay copies. In the example, `Hysteria2` is excluded
+from `RELAY | Endpoint B | pool-a`. Direct paths and unlisted relay paths use all
+endpoints retained by provider filters. A relay path left empty fails compilation.
+
+For each exit, Reef makes a copy of its eligible endpoints for each relay-enabled
 pool, plus one direct copy. DIRECT copies have no `dialer-proxy`; each RELAY copy
 points directly to `POOL | <pool name>`. Protocol selection and probe history are
 independent for every exit/pool path and the direct path. The generated choices
@@ -701,6 +713,10 @@ least one compatible endpoint. The preview shows the exported choices and relay
 selectors, while unsupported endpoints remain visible. The same `includeN`
 filters apply before QX compatibility filtering; a resulting empty pool blocks
 export rather than changing the chain.
+
+QX uses the same exit candidates with every relay pool and with direct access.
+If a pool's exclusions remove any QX-compatible candidate from that exit,
+the preview reports the conflict and QX export returns HTTP 422.
 
 Proxy traffic rules use `via-interface=%TUN%`. Endpoint-address rules route the
 resulting exit connection through its RELAY selector without reinjecting it.

@@ -158,13 +158,26 @@ def validate_input(values: dict[str, Any]) -> None:
             if type(key) not in (int, str) or not re.fullmatch(r"[1-9][0-9]*", str(key)) or str(key) in ids:
                 raise ValueError("pools requires unique positive numeric IDs without leading zeros")
             ids.add(str(key))
-            if not isinstance(pool, dict) or set(pool) - {"name", "relay"}:
-                raise ValueError("pool must be a mapping containing only name and relay")
+            label = f"pool #{key}"
+            _mapping(pool, {"name", "relay", "relay-exclude-endpoints"}, label)
             _name(pool.get("name"), "pool provider")
             if type(pool.get("relay", False)) is not bool:
                 raise ValueError("pool relay must be a boolean")
             if pool["name"] not in providers or pool["name"] in exits:
                 raise ValueError("pool must reference an existing non-exit provider")
+            if "relay-exclude-endpoints" in pool:
+                exclusions = pool["relay-exclude-endpoints"]
+                if not pool.get("relay", False) or not isinstance(exclusions, dict):
+                    raise ValueError(f"{label} relay-exclude-endpoints must be a mapping on a relay-enabled pool")
+                for exit_name, endpoints in exclusions.items():
+                    if exit_name not in exits:
+                        raise ValueError(f"{label} relay-exclude-endpoints must reference a configured exit")
+                    payload_names = {node["name"] for node in providers[exit_name]["payload"]}
+                    if not isinstance(endpoints, list) or not endpoints or any(
+                        not isinstance(endpoint, str) or endpoint not in payload_names
+                        for endpoint in endpoints
+                    ):
+                        raise ValueError(f"{label} relay-exclude-endpoints must list existing payload endpoint names")
         if len({pool["name"] for pool in pools.values()}) != len(pools):
             raise ValueError("pools contains duplicate provider names")
         used = set(exits) | {pool["name"] for pool in pools.values()}
@@ -237,9 +250,30 @@ def load_providers(
     return list(nodes.values()), members
 
 
+def relay_memberships(
+    providers: dict[str, list[str]], original_names: dict[str, dict[str, str]],
+    exits: list[str], pools: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, list[str]]]:
+    """Return eligible endpoint names by exit and relay pool in configuration order."""
+    paths = {}
+    for index, name in enumerate(exits, start=1):
+        paths[name] = {}
+        for pool_id, pool in pools.items():
+            if not pool["relay"]:
+                continue
+            excluded = set(pool.get("relay-exclude-endpoints", {}).get(name, []))
+            members = [
+                member for member in providers[name] if original_names[name][member] not in excluded
+            ]
+            if not members:
+                raise ValueError(f"Relay exit #{index} via pool #{pool_id} has no endpoints after exclusions")
+            paths[name][pool["name"]] = members
+    return paths
+
+
 def relay_groups(
     nodes: list[dict], providers: dict[str, list[str]], exits: list[str], pools: list[str],
-    relay_pools: list[str],
+    relay_paths: dict[str, dict[str, list[str]]],
 ) -> tuple[list[dict], list[dict]]:
     by_name = {node["name"]: node for node in nodes}
     exit_names = {name for provider in exits for name in providers[provider]}
@@ -247,10 +281,12 @@ def relay_groups(
     choices = []
     groups = [{"name": "PROXY", "type": "select", "proxies": choices}]
     for name in exits:
-        endpoints = providers[name]
-        paths = [(f"RELAY | {name} | {pool}", f"POOL | {pool}") for pool in pools if pool in relay_pools]
-        paths.append((f"DIRECT | {name}", None))
-        for path, dialer in paths:
+        paths = [
+            (f"RELAY | {name} | {pool}", f"POOL | {pool}", members)
+            for pool, members in relay_paths[name].items()
+        ]
+        paths.append((f"DIRECT | {name}", None, providers[name]))
+        for path, dialer, endpoints in paths:
             members = []
             for member in endpoints:
                 node = copy.deepcopy(by_name[member])

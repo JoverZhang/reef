@@ -66,8 +66,13 @@ class RuntimeRefreshTests(unittest.TestCase):
         return io.BytesIO(b"payload:\n  - DOMAIN-SUFFIX,service.example.invalid\n")
 
     def test_runtime_compiles_nodes_and_all_hosted_rules_together(self):
-        payload = self.prepare({**CONFIG, "pools": {**CONFIG["pools"], 7: {"name": "pool-b"}},
+        exclusions = {"Endpoint B": ["Hysteria2"]}
+        payload = self.prepare({**CONFIG, "pools": {
+            1: {**CONFIG["pools"][1], "relay-exclude-endpoints": exclusions},
+            7: {"name": "pool-b"},
+        },
                                 "web": {**CONFIG["web"], "rule_update_interval": 21600}})
+        self.assertEqual(payload["config"]["pools"]["1"]["relay-exclude-endpoints"], exclusions)
         self.assertEqual(payload["config"]["pools"]["7"], {"name": "pool-b", "relay": False})
         with patch.object(upstream, "urlopen", return_value=io.BytesIO(yaml.safe_dump({"proxies": NODES}).encode())) as nodes, \
                 patch.object(rules, "urlopen", side_effect=self.rule_response) as resources:
@@ -76,6 +81,9 @@ class RuntimeRefreshTests(unittest.TestCase):
         self.assertEqual(resources.call_count, 10)
         self.assertEqual(len(snapshot["resources"]), 10)
         self.assertFalse(snapshot["pools"][1]["relay"])
+        endpoints = {node["name"]: node for node in snapshot["proxies"]}
+        self.assertEqual(endpoints["RELAY | Endpoint B | pool-a"]["type"], "http")
+        self.assertIn("DIRECT | Endpoint B | Hysteria2", endpoints)
         for policy in snapshot["qx"]["relay"]["policies"]:
             if policy["name"].startswith("RELAY |"):
                 self.assertEqual(policy["members"], ["POOL | pool-a", "direct"])

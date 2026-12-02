@@ -79,7 +79,8 @@ Ordered `exits` and stable-ID `pools` generate all direct/relayed endpoint
 copies and groups from provider display names. Every relay-enabled exit/pool path
 appears in `PROXY`; single-endpoint paths use proxies and multi-endpoint paths use automatic
 groups. Each pool's `relay` flag enables intermediate choices while every pool
-remains selectable as a final exit. `subscriptions/extension.py` owns legacy
+remains selectable as a final exit. A pool can exclude named exit endpoints from
+its relay paths during compilation. `subscriptions/extension.py` owns legacy
 standalone VLESS normalization.
 `subscriptions/upstream.py` owns fetching and QX compatibility; the pinned offline
 Sub-Store adapter owns supported QX node conversion.

@@ -267,7 +267,7 @@ def parse_config(values: dict[str, Any], *, require_ssh: bool = False) -> Config
         proxy_providers=proxy_providers,
         proxy_groups=values.get("proxy-groups", []),
         exit_providers=values.get("exits", []),
-        pools={str(key): {"name": pool["name"], "relay": pool.get("relay", False)}
+        pools={str(key): {**pool, "relay": pool.get("relay", False)}
                for key, pool in values.get("pools", {}).items()},
         web_password=web_password,
         fetch_tunnel=fetch_tunnel,
