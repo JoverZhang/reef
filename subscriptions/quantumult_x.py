@@ -80,7 +80,7 @@ def serialize(plan: dict) -> str:
 
 
 def compile_relay(context: dict, exits: list[str], pools: list[str], profile: dict, renderer,
-                  relay_paths: dict[str, dict[str, list[str]]]) -> tuple[dict, dict]:
+                  relay_pools: list[str]) -> tuple[dict, dict]:
     providers = context["provider_members"]
     by_name = {node["name"]: node for node in context["provider_nodes"]}
     memberships = {}
@@ -91,10 +91,6 @@ def compile_relay(context: dict, exits: list[str], pools: list[str], profile: di
         memberships[name] = [node for node in candidates if qx_supported(node)]
         if not memberships[name]:
             raise UnsupportedRelay("A QX exit or pool has no compatible endpoints. Check the greyed-out nodes.")
-    for name, paths in relay_paths.items():
-        compatible = {node["name"] for node in memberships[name]}
-        if any(not compatible.issubset(members) for members in paths.values()):
-            raise UnsupportedRelay("A relay endpoint exclusion conflicts with QX's shared exit candidates.")
 
     pool_groups = [f"POOL | {name}" for name in pools]
     choices = [f"EXIT | {name}" for name in exits] + pool_groups
@@ -130,9 +126,8 @@ def compile_relay(context: dict, exits: list[str], pools: list[str], profile: di
             add_node(node, tag, endpoint, f"RELAY | {name}")
         if len(names) > 1:
             groups.append({"name": endpoint, "type": "url-test", "proxies": names})
-    for name in exits:
-        relays = [f"POOL | {pool}" for pool in relay_paths[name]]
-        groups.append({"name": f"RELAY | {name}", "type": "select", "proxies": relays + ["DIRECT"]})
+    relay_groups = [f"POOL | {name}" for name in pools if name in relay_pools]
+    groups.extend({"name": f"RELAY | {name}", "type": "select", "proxies": relay_groups + ["DIRECT"]} for name in exits)
     for name in pools:
         for node in memberships[name]:
             add_node(node, node["name"], "pool", "direct")

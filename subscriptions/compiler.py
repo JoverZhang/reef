@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from subscriptions import render
-from subscriptions.mihomo import load_providers, relay_groups, relay_memberships
+from subscriptions.mihomo import load_providers, relay_groups
 from subscriptions.upstream import load_nodes, quantumult_x_nodes
 
 
@@ -20,12 +20,10 @@ def compile_profiles(config, context: dict, *, mihomo_only: bool = False,
     )
     context["provider_nodes"] = provider_nodes
     pools = [pool["name"] for pool in config.pools.values()]
-    relay_paths = relay_memberships(
-        context["provider_members"], context["original_names"], config.exit_providers, config.pools,
-    )
+    relay_pools = [pool["name"] for pool in config.pools.values() if pool["relay"]]
     if config.exit_providers:
         provider_nodes, context["proxy_groups"] = relay_groups(
-            provider_nodes, context["provider_members"], config.exit_providers, pools, relay_paths,
+            provider_nodes, context["provider_members"], config.exit_providers, pools, relay_pools,
         )
     nodes_by_name = {node["name"]: node for node in context["upstream_proxies"]}
     for node in provider_nodes:
@@ -46,7 +44,7 @@ def compile_profiles(config, context: dict, *, mihomo_only: bool = False,
 
         try:
             qx_rendered, context["qx_relay"] = compile_relay(
-                context, config.exit_providers, pools, qx_profile, renderer, relay_paths,
+                context, config.exit_providers, pools, qx_profile, renderer, relay_pools,
             )
         except UnsupportedRelay as error:
             context["qx_error"] = str(error)
